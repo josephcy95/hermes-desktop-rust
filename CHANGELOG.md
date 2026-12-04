@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- **Windows: the app no longer freezes while voice-dictation software types into the WebUI** (#89). A 4s background timer and per-tab profile-cookie reads made synchronous WebView2 calls that could re-enter the UI thread while tools like Typeless inject text, deadlocking the window. Both are now off on Windows only. Until a non-blocking replacement lands, Windows has these trade-offs:
+  - A navigation inside a tab, or a window move/resize, is saved to the restored session only at the next tab open, close, switch, rename or reorder.
+  - A profile switched inside a tab isn't remembered across restart, and that tab's profile dot can keep showing its original profile.
+  - A background tab's busy spinner can stay stale until the tab is focused.
+
+  macOS and Linux are unchanged.
 - **Linux: the WebUI no longer occupies only the lower half of the window** (issues #80/#83). Tauri 2.11 inserts child webviews into a GTK box with `expand=true` and ignores their requested bounds, so the 38px tab strip and content webview split the available height on both X11 and Wayland. Linux now gives the strip a fixed 38px allocation and lets only the content webview expand. Other platforms are unaffected.
 
 ## [v0.7.0] — 2026-07-18

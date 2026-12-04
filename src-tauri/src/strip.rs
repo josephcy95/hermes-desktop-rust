@@ -1346,6 +1346,8 @@ fn capture_tab_profile(app: &AppHandle, window_label: &str, tab_label: &str) {
 
     #[cfg(not(target_os = "windows"))]
     {
+        // (Not compiled on Windows; see the Windows arm. The menu_open guard is
+        // kept for the other platforms' modal menus.)
         // Guard the cookie read at the CHOKEPOINT, not just at the periodic sweep
         // (#33). `wv.cookies()` is a synchronous WebView2 read that marshals onto —
         // and pumps a nested loop on — the main thread. While the strip's "⋯" popup
@@ -1405,6 +1407,8 @@ fn capture_tab_profile(app: &AppHandle, window_label: &str, tab_label: &str) {
 /// changed, so this is cheap. Runs on a worker thread (cookie reads marshal).
 #[cfg(not(target_os = "windows"))]
 pub fn recapture_profiles(app: &AppHandle) {
+    // (Not compiled on Windows; see capture_tab_profile. The menu_open guard is
+    // kept for the other platforms' modal menus.)
     // Cookie reads marshal into each webview via the runtime dispatcher. If a
     // native menu modal loop is up (the strip's "⋯" popup), that marshal would
     // re-enter the main thread from inside the popup's modal loop on Windows and

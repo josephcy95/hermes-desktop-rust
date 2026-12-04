@@ -405,12 +405,17 @@ fn main() {
             // Disabled on Windows: periodic synchronous WebView2 URL/cookie/eval
             // calls can re-enter WebView2's UI thread while voice-dictation
             // tools inject text into a focused input and deadlock the host
-            // window. Session persistence remains event-driven on Windows.
+            // window. On Windows, session persistence now happens only on
+            // structural tab events (open/close/switch/rename/reorder); SPA
+            // navigation and frame changes are picked up at the next one.
             #[cfg(not(target_os = "windows"))]
             {
                 let sess_handle = handle.clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(std::time::Duration::from_secs(4));
+                    // (Not compiled on Windows; see the comment above. The
+                    // menu_open guard is kept for the other platforms' modal
+                    // menus.)
                     // Skip this tick's webview work while a native menu modal
                     // loop is up (the strip's "⋯" popup). Both `persist` (reads
                     // each tab's URL) and `recapture_profiles` (reads each tab's
