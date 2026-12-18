@@ -1,0 +1,120 @@
+name: Custom Windows Release
+
+on:
+  push:
+    branches: [fork-release]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create/update (e.g. v0.7.0-win.1)"
+        required: false
+        default: "v0.7.0-win.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-windows:
+    runs-on: windows-2022
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || 'v0.7.0-win.1' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Disable updater artifact signing for unsigned fork build
+        shell: pwsh
+        run: |
+          $config = Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json
+          # Keep the public key: the runtime updater plugin requires it.
+          # Only artifact signing needs the upstream private key.
+          $config.bundle.createUpdaterArtifacts = $false
+          $config | ConvertTo-Json -Depth 20 | Set-Content src-tauri/tauri.conf.json
+
+      - name: Build Windows NSIS installer
+        run: npm run tauri build -- --bundles nsis
+
+      - name: Stage NSIS installer and package portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = $env:RELEASE_TAG.TrimStart("v")
+
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+
+          $nsis = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          if (-not $nsis) {
+            throw "NSIS installer (*-setup.exe) not found under src-tauri/target/release/bundle/nsis"
+          }
+          $nsisName = "Hermes.WebUI.Desktop_${ver}_win_x64-setup.exe"
+          Copy-Item $nsis.FullName "release-assets/$nsisName"
+
+          $exe = "src-tauri/target/release/hermes-webui-desktop.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Built executable not found at $exe"
+          }
+          New-Item -ItemType Directory -Force portable | Out-Null
+          Copy-Item $exe "portable/Hermes WebUI Desktop.exe"
+          Set-Content portable/portable.txt "Portable-mode marker: keep this file next to the exe. Self-update is disabled in portable mode (download new zips from Releases). Settings/logs still live per-user under %APPDATA%/%LOCALAPPDATA%. Requires the Microsoft Edge WebView2 Runtime (preinstalled on Windows 11; https://developer.microsoft.com/microsoft-edge/webview2/)."
+          $zipName = "Hermes.WebUI.Desktop_${ver}_win_x64_portable.zip"
+          Compress-Archive -Path portable/* -DestinationPath "release-assets/$zipName" -Force
+
+          Get-ChildItem release-assets
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hermes-WebUI-Desktop-${{ env.RELEASE_TAG }}-win_x64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:RELEASE_TAG
+          $notes = @'
+          Unsigned custom Windows x64 build based on upstream `main` (`v0.7.0` + Linux layout fix) plus the Windows voice-input freeze fix from [hermes-webui/hermes-desktop-rust#89](https://github.com/hermes-webui/hermes-desktop-rust/pull/89).
+
+          ### What's included
+          - **Windows: fixes freeze during voice dictation** (e.g. Typeless). Disables the 4s background timer and per-tab synchronous profile-cookie reads on Windows only.
+            - Trade-offs until upstream parity ([hermes-webui/hermes-desktop-rust#93](https://github.com/hermes-webui/hermes-desktop-rust/issues/93)): in-tab navigations and window move/resize are saved on the next tab open/close/switch/rename/reorder; in-tab profile switches aren't persisted across restart; background tab busy spinners may stay stale until focused.
+
+          ### Downloads
+          - `*-setup.exe` — NSIS installer (unsigned; Windows SmartScreen may prompt).
+          - `*_portable.zip` — Portable build (extract and run; self-update disabled).
+
+          > **Note:** Built without upstream signing keys, so updater `.sig` / `latest.json` files are omitted.
+          '@
+          Set-Content -Path release-notes.md -Value $notes -Encoding utf8
+
+          $assets = (Get-ChildItem release-assets | ForEach-Object { $_.FullName })
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+            gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "Hermes WebUI Desktop $tag" --notes-file release-notes.md
+          } else {
+            gh release create $tag @assets `
+              --repo $env:GITHUB_REPOSITORY `
+              --target $env:GITHUB_SHA `
+              --title "Hermes WebUI Desktop $tag" `
+              --notes-file release-notes.md
+          }
